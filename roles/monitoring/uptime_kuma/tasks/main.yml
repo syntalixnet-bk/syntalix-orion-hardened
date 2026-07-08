@@ -1,12 +1,10 @@
 ---
 - name: "Crear directorio de secrets si no existe"
-  ansible.builtin.file:
     path: "{{ playbook_dir }}/secrets"
     state: directory
     mode: "0700"
 
 - name: "Crear directorio de despliegue si no existe"
-  ansible.builtin.file:
     path: "{{ playbook_dir }}/deploy"
     state: directory
     mode: "0755"
@@ -22,20 +20,18 @@
       chatwoot_redis_host: "redis"
 
 - name: "Generar archivo .env para uptime_kuma en secrets/"
-  ansible.builtin.template:
     src: "{{ role_path }}/templates/uptime_kuma.env.j2"
     dest: "{{ playbook_dir }}/secrets/uptime_kuma.env"
   register: config_env
   ignore_errors: true
 
+  no_log: true
 - name: "Generar docker-compose para uptime_kuma"
-  ansible.builtin.template:
     src: "{{ role_path }}/templates/uptime_kuma.yml.j2"
     dest: "{{ playbook_dir }}/deploy/uptime_kuma_stack.yml"
   register: config_stack
   ignore_errors: true
 
 - name: "Desplegar Stack uptime_kuma"
-  ansible.builtin.command:
     cmd: "docker stack deploy -c {{ playbook_dir }}/deploy/uptime_kuma_stack.yml uptime_kuma"
   when: not config_stack.failed | default(false)

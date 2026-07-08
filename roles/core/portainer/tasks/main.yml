@@ -1,12 +1,10 @@
 ---
 - name: "Crear directorio de secrets si no existe"
-  ansible.builtin.file:
     path: "{{ playbook_dir }}/secrets"
     state: directory
     mode: "0700"
 
 - name: "Crear directorio de despliegue si no existe"
-  ansible.builtin.file:
     path: "{{ playbook_dir }}/deploy"
     state: directory
     mode: "0755"
@@ -19,19 +17,17 @@
       acme_email: "{{ TRAEFIK__ACME_EMAIL | default('admin@localhost', true) }}"
 
 - name: "Generar archivo .env para portainer en secrets/"
-  ansible.builtin.template:
     src: "{{ role_path }}/templates/portainer.env.j2"
     dest: "{{ playbook_dir }}/secrets/portainer.env"
   register: config_env
 
+  no_log: true
 - name: "Generar docker-compose para portainer"
-  ansible.builtin.template:
     src: "{{ role_path }}/templates/portainer.yml.j2"
     dest: "{{ playbook_dir }}/deploy/portainer_stack.yml"
   register: config_stack
 
 - name: "🚀 Desplegar Stack portainer en Docker Swarm"
-  ansible.builtin.command:
     cmd: "docker stack deploy -c {{ playbook_dir }}/deploy/portainer_stack.yml portainer"
   when: not config_stack.failed | default(false)
   register: stack_deploy

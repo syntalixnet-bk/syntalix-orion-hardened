@@ -1,0 +1,137 @@
+---
+# 🛡️ Syntalix-Orion — Role: HashiCorp Vault
+# Despliega Vault en modo 'server' (producción) o 'dev' (laboratorio),
+# inicializa el servidor, crea policies y emite un token de bootstrap.
+
+- name: "🔒 Validar parámetros Vault (fail-fast)"
+  ansible.builtin.assert:
+    that:
+      - vault_mode in ['server', 'dev']
+      - vault_image is defined
+      - vault_network is defined
+    fail_msg: |
+      Parámetros Vault inválidos. Revisa vault_mode ('server' o 'dev')
+      y que vault_image / vault_network estén definidos en defaults/main.yml.
+  no_log: false
+
+- name: "📁 Crear directorios persistentes de Vault"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop:
+    - "{{ playbook_dir }}/infra/vault/config"
+    - "{{ playbook_dir }}/infra/vault/policies"
+    - "{{ playbook_dir }}/infra/vault/init"
+    - "{{ playbook_dir }}/vault-data"
+
+- name: "📝 Generar config.hcl de Vault"
+  ansible.builtin.template:
+    src: "config.hcl.j2"
+    dest: "{{ playbook_dir }}/infra/vault/config/config.hcl"
+    mode: "0600"
+
+- name: "📝 Generar policies por defecto"
+  ansible.builtin.template:
+    src: "policy.hcl.j2"
+    dest: "{{ playbook_dir }}/infra/vault/policies/{{ item.name }}.hcl"
+    mode: "0600"
+  loop: "{{ vault_default_policies }}"
+  loop_control:
+    label: "{{ item.name }}"
+  no_log: false
+
+- name: "🚀 Desplegar Stack Vault en Docker Swarm"
+  community.docker.docker_stack:
+    name: vault
+    state: present
+    compose:
+      - "{{ playbook_dir }}/deploy/vault_stack.yml"
+  register: vault_deploy
+
+- name: "⏳ Esperar a que Vault responda (healthcheck)"
+  ansible.builtin.uri:
+    url: "http://{{ vault_container_name }}:{{ vault_listen_address | regex_replace('.*:', '8200') }}/v1/sys/health"
+    status_code: [200, 429, 472, 473, 501, 503]
+    timeout: 5
+  register: vault_health
+  until: vault_health.status in [200, 429, 472, 473]
+  retries: 12
+  delay: 5
+
+- name: "🛡️ Inicializar Vault (solo si no está sellado y es la primera vez)"
+  when: vault_mode == 'server' and vault_bootstrap_token == ''
+  block:
+    - name: "Generar script de inicialización"
+      ansible.builtin.template:
+        src: "init.sh.j2"
+        dest: "{{ playbook_dir }}/infra/vault/init/init.sh"
+        mode: "0700"
+      no_log: false
+
+    - name: "Ejecutar init.sh dentro del contenedor Vault"
+      ansible.builtin.command:
+        cmd: "docker exec {{ vault_container_name }} /vault/init/init.sh"
+      register: vault_init_result
+      changed_when: "'already initialized' not in vault_init_result.stderr"
+      no_log: true
+
+    - name: "Parsear token root de la salida de init"
+      ansible.builtin.set_fact:
+        vault_bootstrap_token: "{{ vault_init_result.stdout | regex_search('Root Token:\\s+(\\S+)', '\\1') | first }}"
+      when: vault_init_result.rc == 0
+      no_log: true
+
+- name: "📝 Habilitar motor KV-v2"
+  ansible.builtin.command:
+    cmd: >
+      docker exec -e VAULT_TOKEN={{ vault_bootstrap_token }}
+      {{ vault_container_name }}
+      vault secrets enable -path={{ vault_kv_mount }} kv-v2
+  register: kv_enable
+  changed_when: kv_enable.rc == 0
+  failed_when: false
+  no_log: false
+
+- name: "📝 Cargar policies al Vault"
+  ansible.builtin.command:
+    cmd: >
+      docker exec -e VAULT_TOKEN={{ vault_bootstrap_token }}
+      {{ vault_container_name }}
+      vault policy write {{ item.name }} /vault/policies/{{ item.name }}.hcl
+  loop: "{{ vault_default_policies }}"
+  loop_control:
+    label: "{{ item.name }}"
+  changed_when: true
+  no_log: false
+
+- name: "🔑 Generar token de aplicación (bootstrap) con TTL 24h"
+  ansible.builtin.command:
+    cmd: >
+      docker exec -e VAULT_TOKEN={{ vault_bootstrap_token }}
+      {{ vault_container_name }}
+      vault token create -policy=syntalix-apps-rw -period=24h -display-name=orion-bootstrap
+  register: app_token
+  changed_when: true
+  no_log: true
+
+- name: "💾 Persistir token de aplicación en secrets/ (chmod 600)"
+  ansible.builtin.copy:
+    content: |
+      VAULT_URL=http://{{ vault_container_name }}:8200
+      VAULT_TOKEN={{ app_token.stdout | regex_search('token\\s+(\\S+)', '\\1') | first }}
+    dest: "{{ playbook_dir }}/secrets/vault_bootstrap.env"
+    mode: "0600"
+  no_log: true
+
+- name: "📊 Resumen del despliegue Vault"
+  ansible.builtin.debug:
+    msg:
+      - "═══════════════════════════════════════════════════════════════════"
+      - "🛡️  VAULT DESPLEGADO EXITOSAMENTE"
+      - "═══════════════════════════════════════════════════════════════════"
+      - "   Modo: {{ vault_mode }}"
+      - "   KV mount: {{ vault_kv_mount }}/{{ vault_kv_path_prefix }}/"
+      - "   Policies: {{ vault_default_policies | map(attribute='name') | join(', ') }}"
+      - "   Bootstrap: secrets/vault_bootstrap.env (chmod 600)"
+      - "═══════════════════════════════════════════════════════════════════"

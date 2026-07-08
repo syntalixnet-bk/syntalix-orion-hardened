@@ -19,11 +19,17 @@ services:
       - "--certificatesresolvers.letsencryptresolver.acme.httpchallenge.entrypoint=web"
       - "--certificatesresolvers.letsencryptresolver.acme.storage=/letsencrypt/acme.json"
       - "--certificatesresolvers.letsencryptresolver.acme.email={{ app_actual.acme_email | default('admin@syntalix.net', true) }}"
-      - "--log.level=DEBUG"
+      # 🛡️ SECURITY: log.level por defecto WARN (antes DEBUG). DEBUG filtra headers, paths y consume disco.
+      - "--log.level={{ app_actual.log_level | default('WARN', true) }}"
       - "--log.format=common"
       - "--log.filePath=/var/log/traefik/traefik.log"
+      # 🛡️ ACCESSLOG: limitar tamaño y rotar para evitar fuga pasiva de info.
       - "--accesslog=true"
       - "--accesslog.filepath=/var/log/traefik/access-log"
+      - "--accesslog.fields.headers.names.User-Agent=keep"
+      - "--accesslog.fields.headers.defaultmode=drop"
+      - "--accesslog.maxsize=100"
+      - "--accesslog.maxage=30"
 
     volumes:
       - "vol_certificates:/letsencrypt"

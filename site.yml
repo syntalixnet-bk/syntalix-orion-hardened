@@ -135,6 +135,7 @@
   # ---------------------------------------------------------------------------
   roles:
     # 🔧 CORE
+    - { role: core/vault, when: "'vault' in ansible_enabled_roles", tags: [core, vault] }
     - { role: core/traefik, when: "'traefik' in ansible_enabled_roles", tags: [core, traefik] }
     - { role: core/crowdsec, when: "'crowdsec' in ansible_enabled_roles", tags: [core, crowdsec] }
     - { role: core/authentik, when: "'authentik' in ansible_enabled_roles", tags: [core, authentik] }

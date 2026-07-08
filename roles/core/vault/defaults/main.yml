@@ -1,0 +1,60 @@
+---
+# 🛡️ Syntalix-Orion — Role: HashiCorp Vault
+# Defaults overridables desde group_vars/all/vault.yml
+vault_image: "hashicorp/vault:1.18"
+vault_container_name: "syntalix-vault"
+vault_network: "SyntalixNet"
+vault_listen_address: "0.0.0.0:8200"
+vault_api_addr: "http://vault:8200"
+vault_ui_enabled: true
+
+# ⚠️ Vault en modo dev es SOLO para laboratorios. Para producción,
+# configurar vault_mode: "server" + storage backend persistente.
+vault_mode: "server"   # 'dev' | 'server'
+vault_dev_root_token: "root-token-change-in-production"
+
+# Storage backend (solo aplica en modo 'server')
+vault_storage_path: "/vault/data"
+vault_tls_disable: true
+
+# Motor KV-v2
+vault_kv_mount: "secret"
+vault_kv_path_prefix: "syntalix"
+
+# Token bootstrap generado por TUI/state_repository.py
+# Si está vacío, el role falla fast.
+vault_bootstrap_token: ""
+
+# Policies que se crean al inicializar
+vault_default_policies:
+  - name: "syntalix-apps-ro"
+    description: "Read-only access to syntalix/* secrets for app roles"
+    rules: |
+      path "{{ vault_kv_mount }}/data/{{ vault_kv_path_prefix }}/*" {
+        capabilities = ["read", "list"]
+      }
+      path "{{ vault_kv_mount }}/metadata/{{ vault_kv_path_prefix }}/*" {
+        capabilities = ["read", "list"]
+      }
+  - name: "syntalix-apps-rw"
+    description: "Read-write access for backend services"
+    rules: |
+      path "{{ vault_kv_mount }}/data/{{ vault_kv_path_prefix }}/*" {
+        capabilities = ["create", "read", "update", "delete", "list"]
+      }
+      path "{{ vault_kv_mount }}/metadata/{{ vault_kv_path_prefix }}/*" {
+        capabilities = ["read", "list", "delete"]
+      }
+  - name: "syntalix-rotator"
+    description: "Database credential rotation policy"
+    rules: |
+      path "{{ vault_kv_mount }}/data/{{ vault_kv_path_prefix }}/database/*" {
+        capabilities = ["read", "update"]
+      }
+      path "database/creds/{{ vault_kv_path_prefix }}-*" {
+        capabilities = ["read"]
+      }
+
+# Inicialización: cantidad de key shares + threshold
+vault_init_key_shares: 5
+vault_init_key_threshold: 3

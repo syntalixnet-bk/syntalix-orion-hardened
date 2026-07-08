@@ -1,4 +1,29 @@
 ---
+# 🛡️ SECURITY GATE: Fail-fast si TRAEFIK__PASSWORD no fue definido o es inseguro.
+- name: "🔒 Validar TRAEFIK__PASSWORD (fail-fast contra placeholder inseguro)"
+  ansible.builtin.assert:
+    that:
+      - TRAEFIK__PASSWORD is defined
+      - TRAEFIK__PASSWORD | length >= 16
+      - TRAEFIK__PASSWORD != 'password_seguro'
+      - TRAEFIK__PASSWORD != 'admin'
+      - TRAEFIK__PASSWORD != 'change-me'
+    fail_msg: |
+      ╔═══════════════════════════════════════════════════════════════════════╗
+      ║                    ERROR DE SEGURIDAD — TRAEFIK                       ║
+      ╠═══════════════════════════════════════════════════════════════════════╣
+      ║ TRAEFIK__PASSWORD no fue definido, es muy corto, o es un              ║
+      ║ placeholder inseguro conocido ('password_seguro', 'admin').          ║
+      ║                                                                        ║
+      ║ SOLUCIÓN:                                                              ║
+      ║   1. Ejecuta la TUI de Syntalix-Orion: `orion`                        ║
+      ║   2. Selecciona traefik y completa TRAEFIK__PASSWORD con              ║
+      ║      un valor criptográficamente seguro (>=16 chars).                ║
+      ║   3. Vuelve a ejecutar este playbook.                                 ║
+      ╚═══════════════════════════════════════════════════════════════════════╝
+    success_msg: "✓ TRAEFIK__PASSWORD validado (longitud {{ TRAEFIK__PASSWORD | length }} caracteres)"
+  no_log: true
+
 - name: "Crear directorio de secrets si no existe"
   ansible.builtin.file:
     path: "{{ playbook_dir }}/secrets"
@@ -9,43 +34,41 @@
   ansible.builtin.file:
     path: "{{ playbook_dir }}/deploy"
     state: directory
-    mode: "0755"
+    mode: "0750"
 
 - name: "Configurar app_actual para traefik"
   ansible.builtin.set_fact:
     app_actual:
       nombre: "traefik"
-      dominio: "{{ TRAEFIK__DASHBOARD_URL | default('traefik.localhost', true) }}"
-      usuario_admin: "{{ TRAEFIK__USER | default('admin', true) }}"
-      acme_email: "{{ TRAEFIK__ACME_EMAIL | default('admin@localhost', true) }}"
+      dominio: "{{ TRAEFIK__DASHBOARD_URL }}"
+      usuario_admin: "{{ TRAEFIK__USER }}"
+      acme_email: "{{ TRAEFIK__ACME_EMAIL }}"
+      log_level: "{{ TRAEFIK__LOG_LEVEL | default('WARN', true) }}"
+    no_log: false
 
 - name: "🌐 Asegurar que existen los volúmenes externos necesarios"
-  ansible.builtin.shell:
-    cmd: "docker volume create {{ item }} || true"
+  ansible.builtin.command:
+    cmd: "docker volume create {{ item }}"
   loop:
     - volume_swarm_shared
     - volume_swarm_certificates
   register: vol_creation
-  changed_when: false
-
-- name: "Asegurar que TRAEFIK__PASSWORD tenga un valor por defecto si no está definido"
-  ansible.builtin.set_fact:
-    TRAEFIK__PASSWORD: "{{ TRAEFIK__PASSWORD | default('password_seguro', true) }}"
+  changed_when: vol_creation.rc == 0
+  failed_when: false
 
 - name: "Hash Traefik password if it is in plain text"
-  ansible.builtin.shell:
-    cmd: "{{ playbook_dir }}/.venv/bin/python -c \"import os, bcrypt; pwd = os.environ['PLAINTEXT_PWD']; print(bcrypt.hashpw(pwd.encode('utf-8'), bcrypt.gensalt()).decode('utf-8').replace('$2b$', '$2y$'))\""
-  environment:
-    PLAINTEXT_PWD: "{{ TRAEFIK__PASSWORD }}"
+  ansible.builtin.command:
+    cmd: "{{ playbook_dir }}/.venv/bin/python -m htpasswd -nbB {{ TRAEFIK__USER }} {{ TRAEFIK__PASSWORD }}"
   register: traefik_pwd_hash
   when: "not TRAEFIK__PASSWORD.startswith('$2')"
   changed_when: false
-  ignore_errors: true
+  no_log: true
 
 - name: "Update TRAEFIK__PASSWORD with hashed value"
   ansible.builtin.set_fact:
-    TRAEFIK__PASSWORD: "{{ traefik_pwd_hash.stdout }}"
+    TRAEFIK__PASSWORD: "{{ traefik_pwd_hash.stdout | regex_replace('^\\S+:(\\S+).*$', '\\1') }}"
   when: "not traefik_pwd_hash.skipped | default(false) and traefik_pwd_hash.stdout is defined and traefik_pwd_hash.stdout != ''"
+  no_log: true
 
 - name: "Generar archivo .env para traefik en secrets/"
   ansible.builtin.template:

@@ -1,0 +1,34 @@
+#!/bin/sh
+# {{ ansible_managed }}
+# 🛡️ Syntalix-Orion — Vault initialization (idempotent)
+set -e
+
+export VAULT_ADDR="http://127.0.0.1:8200"
+
+# Check if already initialized
+INIT_STATUS=$(vault operator init -status 2>/dev/null || echo "not initialized")
+
+if echo "$INIT_STATUS" | grep -q "true"; then
+  echo "Vault already initialized, skipping init."
+  exit 0
+fi
+
+echo "Initializing Vault with {{ vault_init_key_shares }} shares, threshold {{ vault_init_key_threshold }}..."
+
+# Initialize with key shares for unsealing
+INIT_OUTPUT=$(vault operator init \
+  -key-shares={{ vault_init_key_shares }} \
+  -key-threshold={{ vault_init_key_threshold }} \
+  -format=json)
+
+ROOT_TOKEN=$(echo "$INIT_OUTPUT" | grep -o '"root_token":"[^"]*"' | cut -d'"' -f4)
+echo ""
+echo "═══════════════════════════════════════════════════════════════════"
+echo "🛡️  VAULT INITIALIZED"
+echo "═══════════════════════════════════════════════════════════════════"
+echo "Root Token: $ROOT_TOKEN"
+echo "═══════════════════════════════════════════════════════════════════"
+echo ""
+echo "⚠️  GUARDAR LAS UNSEAL KEYS EN LUGAR SEGURO (password manager)."
+echo "    Se requieren {{ vault_init_key_threshold }} de {{ vault_init_key_shares }} para desellar."
+echo ""

@@ -1,0 +1,59 @@
+# {{ ansible_managed }}
+# 🛡️ Syntalix-Orion — Vault stack para Docker Swarm
+version: "3.7"
+
+services:
+  vault:
+    image: {{ vault_image }}
+    container_name: {{ vault_container_name }}
+    command:
+      - "server"
+    environment:
+      VAULT_API_ADDR: "{{ vault_api_addr }}"
+      VAULT_LOCAL_CONFIG: |
+        ui = true
+        telemetry {
+          prometheus_retention_time = "30s"
+          disable_hostname = true
+        }
+    cap_add:
+      - IPC_LOCK
+    ports:
+      - target: 8200
+        published: 8200
+        mode: host
+    volumes:
+      - "{{ playbook_dir }}/infra/vault/config:/vault/config:ro"
+      - "{{ playbook_dir }}/infra/vault/policies:/vault/policies:ro"
+      - "{{ playbook_dir }}/infra/vault/init:/vault/init:ro"
+      - "vault-data:/vault/data"
+    networks:
+      - {{ vault_network }}
+    deploy:
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+    healthcheck:
+      test: ["CMD", "vault", "status", "-address=http://127.0.0.1:8200"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    read_only: false
+
+volumes:
+  vault-data:
+    external: true
+    name: vault_swarm_data
+
+networks:
+  {{ vault_network }}:
+    external: true
+    attachable: true
+    name: {{ vault_network }}

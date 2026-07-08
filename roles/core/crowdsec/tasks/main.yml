@@ -1,12 +1,10 @@
 ---
 - name: "Crear directorio de secrets si no existe"
-  ansible.builtin.file:
     path: "{{ playbook_dir }}/secrets"
     state: directory
     mode: "0700"
 
 - name: "Crear directorio de despliegue si no existe"
-  ansible.builtin.file:
     path: "{{ playbook_dir }}/deploy"
     state: directory
     mode: "0755"
@@ -22,20 +20,18 @@
       chatwoot_redis_host: "redis"
 
 - name: "Generar archivo .env para crowdsec en secrets/"
-  ansible.builtin.template:
     src: "{{ role_path }}/templates/crowdsec.env.j2"
     dest: "{{ playbook_dir }}/secrets/crowdsec.env"
   register: config_env
   ignore_errors: true
 
+  no_log: true
 - name: "Generar docker-compose para crowdsec"
-  ansible.builtin.template:
     src: "{{ role_path }}/templates/crowdsec.yml.j2"
     dest: "{{ playbook_dir }}/deploy/crowdsec_stack.yml"
   register: config_stack
   ignore_errors: true
 
 - name: "Desplegar Stack crowdsec"
-  ansible.builtin.command:
     cmd: "docker stack deploy -c {{ playbook_dir }}/deploy/crowdsec_stack.yml crowdsec"
   when: not config_stack.failed | default(false)
