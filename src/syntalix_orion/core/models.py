@@ -57,15 +57,20 @@ class AppVariable(BaseModel):
     type: str = Field(default="string", description="Tipo de dato de la variable")
     description: str = Field(default="", description="Propósito de la variable (máx 200 caracteres)")
     required: bool = Field(default=False, description="Indica si el valor es mandatorio para el despliegue")
-    default: Optional[str] = Field(default=None, description="Valor predeterminado si no se proporciona uno")
+    default: Optional[Any] = Field(default=None, description="Valor predeterminado si no se proporciona uno (str|int|float|bool según type)")
     auto_generate: bool = Field(default=False, description="Activa la generación automática de valores seguros")
     length: int = Field(default=32, ge=16, le=128, description="Longitud en caracteres para valores auto-generados")
     transform: Optional[str] = Field(default=None, description="Algoritmo de transformación (ej: bcrypt)")
-    
+    # Nuevos campos (extensión para vault.yml: choice, rangos, warning)
+    choices: Optional[List[str]] = Field(default=None, description="Valores válidos (requerido cuando type='choice')")
+    min: Optional[float] = Field(default=None, description="Valor mínimo (para tipos numéricos)")
+    max: Optional[float] = Field(default=None, description="Valor máximo (para tipos numéricos)")
+    warning: Optional[str] = Field(default=None, description="Mensaje de advertencia para la UI")
+
     @field_validator('type')
     @classmethod
     def validate_type(cls, v: str) -> str:
-        valid_types = ['string', 'secret', 'email', 'domain', 'integer', 'boolean']
+        valid_types = ['string', 'secret', 'email', 'domain', 'integer', 'boolean', 'choice']
         if v not in valid_types:
             raise ValueError(f"Tipo inválido '{v}'. Valores válidos: {valid_types}")
         return v
@@ -74,7 +79,7 @@ class AppVariable(BaseModel):
     @classmethod
     def validate_transform(cls, v: Optional[str]) -> Optional[str]:
         if v is not None:
-            valid_transforms = ['bcrypt', 'base64', 'none']
+            valid_transforms = ['bcrypt', 'base64', 'none', 'vault_init']
             if v not in valid_transforms:
                 raise ValueError(f"Transform inválida '{v}'. Valores válidos: {valid_transforms}")
         return v
@@ -85,7 +90,49 @@ class AppVariable(BaseModel):
         if len(v) > 200:
             raise ValueError("Descripción muy larga (máx 200 caracteres)")
         return v
-    
+
+    @model_validator(mode='after')
+    def validate_constraints(self) -> 'AppVariable':
+        """Validaciones cruzadas: choices para type=choice, rangos min/max, default numérico para integer."""
+        # type='choice' requiere choices no vacío y default dentro de choices
+        if self.type == 'choice':
+            if not self.choices or len(self.choices) == 0:
+                raise ValueError("type='choice' requiere el campo 'choices' con al menos un valor")
+            if self.default is not None and str(self.default) not in self.choices:
+                raise ValueError(
+                    f"default '{self.default}' no está en choices {self.choices}"
+                )
+        # min <= max
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError(
+                f"min ({self.min}) no puede ser mayor que max ({self.max})"
+            )
+        # default para integer debe ser convertible a int
+        if self.default is not None and self.type == 'integer':
+            if not isinstance(self.default, (int, float)):
+                try:
+                    int(self.default)
+                except (ValueError, TypeError):
+                    raise ValueError(
+                        f"default para type='integer' debe ser numérico, recibido: {self.default!r}"
+                    )
+        # default dentro de rangos min/max si están definidos
+        if self.default is not None and self.min is not None:
+            try:
+                val = float(self.default)
+            except (ValueError, TypeError):
+                val = None
+            if val is not None and val < self.min:
+                raise ValueError(f"default ({val}) menor que min ({self.min})")
+        if self.default is not None and self.max is not None:
+            try:
+                val = float(self.default)
+            except (ValueError, TypeError):
+                val = None
+            if val is not None and val > self.max:
+                raise ValueError(f"default ({val}) mayor que max ({self.max})")
+        return self
+
     model_config = {
         "extra_fields_forbid": True,
         "validate_assignment": True,
